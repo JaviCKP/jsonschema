@@ -2,7 +2,8 @@ from collections.abc import Mapping
 from math import nan
 from unittest import TestCase
 
-from jsonschema._utils import equal, uniq
+from jsonschema import Draft202012Validator
+from jsonschema._utils import equal, find_additional_properties, uniq
 
 
 class Unhashable:
@@ -227,3 +228,54 @@ class TestUniq(TestCase):
         self.assertTrue(
             uniq([{"k": Unhashable(1)}, {"k": Unhashable(2)}]),
         )
+
+
+class TestFindAdditionalProperties(TestCase):
+    def test_pattern_properties_independent_backreferences(self):
+        schema = {"patternProperties": {r"(a)\1": True, r"(b)\1": True}}
+        self.assertEqual(
+            list(find_additional_properties({"aa": 1, "bb": 2}, schema)),
+            [],
+        )
+        self.assertEqual(
+            list(find_additional_properties({"ab": 1}, schema)),
+            ["ab"],
+        )
+
+    def test_pattern_properties_inline_flags_do_not_leak(self):
+        schema = {"patternProperties": {"(?i)foo": True, "bar": True}}
+        self.assertEqual(
+            list(find_additional_properties({"FOO": 1, "BAR": 2}, schema)),
+            ["BAR"],
+        )
+
+    def test_pattern_properties_inline_flags_in_later_pattern(self):
+        schema = {"patternProperties": {"foo": True, "(?i)bar": True}}
+        self.assertEqual(
+            list(find_additional_properties({"foo": 1, "BAR": 2}, schema)),
+            [],
+        )
+        self.assertEqual(
+            list(find_additional_properties({"FOO": 1}, schema)),
+            ["FOO"],
+        )
+
+    def test_pattern_properties_duplicate_named_groups(self):
+        schema = {
+            "patternProperties": {r"(?P<x>a)": True, r"(?P<x>b)": True},
+            "additionalProperties": False,
+        }
+        validator = Draft202012Validator(schema)
+        self.assertTrue(validator.is_valid({"a": 1, "b": 2}))
+        self.assertFalse(validator.is_valid({"c": 3}))
+
+    def test_pattern_properties_empty_regex_matches_all(self):
+        schema = {
+            "patternProperties": {"": True},
+            "additionalProperties": False,
+        }
+        self.assertEqual(
+            list(find_additional_properties({"anything": 1}, schema)),
+            [],
+        )
+        self.assertTrue(Draft202012Validator(schema).is_valid({"anything": 1}))
